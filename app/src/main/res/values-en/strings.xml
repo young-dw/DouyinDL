@@ -78,4 +78,16 @@
     <string name="error_unknown_host">Cannot connect to server. Please check your network connection</string>
     <string name="error_ssl">Secure connection failed. Please check your network environment</string>
     <string name="error_network_generic">Network error. Please check your connection and try again</string>
+
+    <!-- Image Gallery -->
+    <string name="download_images_with_count">Download All Images (%1$d)</string>
+    <string name="downloading_images_progress">%1$d / %2$d images</string>
+    <string name="open_images">View Images</string>
+    <string name="image_count_format">%1$d images</string>
+    <string name="image_click_preview">Image (tap to preview)</string>
+    <string name="image_preview">Image preview</string>
+    <string name="save_image">Save Image</string>
+    <string name="image_saved">Image saved to gallery</string>
+    <string name="image_fetch_failed">Failed to fetch image</string>
+    <string name="notification_downloading_images_title">Downloading images</string>
 </resources>

@@ -78,4 +78,16 @@
     <string name="error_unknown_host">サーバーに接続できません。ネットワーク接続を確認してください</string>
     <string name="error_ssl">セキュア接続に失敗しました。ネットワーク環境を確認してください</string>
     <string name="error_network_generic">ネットワークエラー。ネットワーク接続を確認して再試行してください</string>
+
+    <!-- Image Gallery -->
+    <string name="download_images_with_count">すべての画像をダウンロード (%1$d枚)</string>
+    <string name="downloading_images_progress">%1$d / %2$d 枚完了</string>
+    <string name="open_images">画像を開く</string>
+    <string name="image_count_format">全 %1$d 枚の画像</string>
+    <string name="image_click_preview">画像（タップでプレビュー）</string>
+    <string name="image_preview">画像プレビュー</string>
+    <string name="save_image">この画像を保存</string>
+    <string name="image_saved">画像をアルバムに保存しました</string>
+    <string name="image_fetch_failed">画像の取得に失敗しました</string>
+    <string name="notification_downloading_images_title">画像をダウンロード中</string>
 </resources>

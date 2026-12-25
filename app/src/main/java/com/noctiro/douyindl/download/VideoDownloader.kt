@@ -3,14 +3,17 @@ package com.noctiro.douyindl.download
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.noctiro.douyindl.R
+import com.noctiro.douyindl.data.MediaType
 import com.noctiro.douyindl.data.VideoInfo
 import com.noctiro.douyindl.util.HttpClient
 import kotlinx.coroutines.CancellationException
@@ -103,6 +106,12 @@ class VideoDownloader(private val appContext: Context) {
     var etaSeconds by mutableLongStateOf(-1L)
         private set
 
+    var completedImageCount by mutableIntStateOf(0)
+        private set
+
+    var totalImageCount by mutableIntStateOf(0)
+        private set
+
     var downloadFailReason by mutableStateOf<String?>(null)
         private set
 
@@ -143,14 +152,21 @@ class VideoDownloader(private val appContext: Context) {
         downloadState = DownloadState.Downloading
         downloadProgress = 0f
         downloadedBytes = 0L
+        totalBytes = -1L
         downloadSpeed = 0L
         etaSeconds = -1L
+        completedImageCount = 0
+        totalImageCount = if (info.mediaType == MediaType.IMAGE_GALLERY) info.imageUrls.size else 0
         downloadFailReason = null
         downloadedFileUri = null
 
         downloadJob = scope.launch {
             try {
-                download(info)
+                if (info.mediaType == MediaType.IMAGE_GALLERY && info.imageUrls.isNotEmpty()) {
+                    downloadImages(info)
+                } else {
+                    download(info)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -176,17 +192,154 @@ class VideoDownloader(private val appContext: Context) {
         downloadedBytes = 0L
         downloadSpeed = 0L
         etaSeconds = -1L
+        completedImageCount = 0
+        totalImageCount = 0
         completeListener?.onComplete(DownloadState.Idle, null)
     }
 
     fun reset() {
         cancel()
         totalBytes = -1L
+        completedImageCount = 0
+        totalImageCount = 0
         downloadFailReason = null
         downloadedFileUri = null
     }
 
     fun getDownloadedFileUri(): Uri? = downloadedFileUri
+
+    private suspend fun downloadImages(info: VideoInfo) = withContext(Dispatchers.IO) {
+        val urls = info.imageUrls
+        val total = urls.size
+        val safeTitle = info.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifEmpty { "douyin_img" }
+        var firstUri: Uri? = null
+        var totalDownloadedBytes = 0L
+        val startTime = System.currentTimeMillis()
+
+        for ((index, imageUrl) in urls.withIndex()) {
+            if (cancelled) return@withContext
+
+            val savedPair = downloadSingleImageWithRetry(
+                url = imageUrl,
+                userAgent = info.userAgent,
+                baseName = "${safeTitle}_${index + 1}"
+            )
+            if (firstUri == null) {
+                firstUri = savedPair.first
+            }
+            totalDownloadedBytes += savedPair.second
+
+            val done = index + 1
+            val progress = done.toFloat() / total.toFloat()
+            val elapsedMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+            val speed = totalDownloadedBytes * 1000L / elapsedMs
+
+            withContext(Dispatchers.Main) {
+                completedImageCount = done
+                downloadedBytes = totalDownloadedBytes
+                downloadProgress = progress
+                downloadSpeed = speed
+            }
+            progressListener?.onProgress(progress, totalDownloadedBytes, -1L, speed, -1L)
+        }
+
+        if (cancelled) return@withContext
+
+        withContext(Dispatchers.Main) {
+            completedImageCount = total
+            downloadedBytes = totalDownloadedBytes
+            downloadProgress = 1f
+            downloadSpeed = 0L
+            etaSeconds = 0L
+            downloadedFileUri = firstUri
+            downloadState = DownloadState.Completed
+        }
+
+        completeListener?.onComplete(DownloadState.Completed, null)
+    }
+
+    private suspend fun downloadSingleImageWithRetry(
+        url: String,
+        userAgent: String,
+        baseName: String
+    ): Pair<Uri, Long> {
+        var lastException: Exception? = null
+        repeat(MAX_SEGMENT_RETRIES) { attempt ->
+            if (cancelled) throw CancellationException()
+            try {
+                return downloadAndSaveImage(url, userAgent, baseName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastException = e
+                if (attempt < MAX_SEGMENT_RETRIES - 1) {
+                    delay(500L * (attempt + 1))
+                }
+            }
+        }
+        throw lastException ?: Exception(appContext.getString(R.string.error_download_failed))
+    }
+
+    private fun downloadAndSaveImage(url: String, userAgent: String, baseName: String): Pair<Uri, Long> {
+        val request = Request.Builder()
+            .url(url)
+            .apply {
+                if (userAgent.isNotBlank()) header("User-Agent", userAgent)
+            }
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw Exception(appContext.getString(R.string.error_chunk_download, response.code))
+            }
+            val body = response.body ?: throw Exception(appContext.getString(R.string.error_empty_response))
+            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+            val (mimeType, ext) = when {
+                contentType.contains("png") || url.contains(".png", ignoreCase = true) -> "image/png" to "png"
+                contentType.contains("webp") || url.contains(".webp", ignoreCase = true) -> "image/webp" to "webp"
+                contentType.contains("gif") || url.contains(".gif", ignoreCase = true) -> "image/gif" to "gif"
+                else -> "image/jpeg" to "jpg"
+            }
+
+            val bytes = body.bytes()
+            val uri = saveImageToMediaStore(bytes, "$baseName.$ext", mimeType)
+            return uri to bytes.size.toLong()
+        }
+    }
+
+    private fun saveImageToMediaStore(bytes: ByteArray, displayName: String, mimeType: String): Uri {
+        val resolver = appContext.contentResolver
+        val contentValues = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DouyinDL")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+            ?: throw Exception(appContext.getString(R.string.error_download_failed))
+
+        try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw Exception(appContext.getString(R.string.error_download_failed))
+            output.use { out ->
+                out.write(bytes)
+            }
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            contentValues.clear()
+            contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+        }
+
+        return uri
+    }
 
     private suspend fun download(info: VideoInfo) = withContext(Dispatchers.IO) {
         val contentLength = HttpClient.fetchContentLength(info.url, info.userAgent)
@@ -568,8 +721,10 @@ class VideoDownloader(private val appContext: Context) {
         val contentValues = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/DouyinDL")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/DouyinDL")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
         }
 
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, contentValues)
@@ -589,9 +744,11 @@ class VideoDownloader(private val appContext: Context) {
             throw e
         }
 
-        contentValues.clear()
-        contentValues.put(MediaStore.Video.Media.IS_PENDING, 0)
-        resolver.update(uri, contentValues, null, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            contentValues.clear()
+            contentValues.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+        }
 
         return uri
     }

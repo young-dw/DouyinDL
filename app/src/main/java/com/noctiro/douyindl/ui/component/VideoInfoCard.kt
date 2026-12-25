@@ -3,6 +3,7 @@ package com.noctiro.douyindl.ui.component
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
@@ -22,9 +23,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -36,6 +40,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,12 +63,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import coil3.imageLoader
 import coil3.toBitmap
 import com.noctiro.douyindl.MainViewModel
 import com.noctiro.douyindl.R
+import com.noctiro.douyindl.data.MediaType
 import com.noctiro.douyindl.data.VideoInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,13 +77,17 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun VideoInfoCard(info: VideoInfo, vm: MainViewModel) {
-    var showPreview by remember { mutableStateOf(false) }
+    var previewUrl by remember { mutableStateOf<String?>(null) }
+    var previewSuffix by remember { mutableStateOf("cover") }
+    var previewIsCover by remember { mutableStateOf(true) }
 
-    if (showPreview && info.coverUrl != null) {
-        CoverPreviewDialog(
-            coverUrl = info.coverUrl,
+    previewUrl?.let { url ->
+        ImagePreviewDialog(
+            imageUrl = url,
             title = info.title,
-            onDismiss = { showPreview = false }
+            fileSuffix = previewSuffix,
+            isCover = previewIsCover,
+            onDismiss = { previewUrl = null }
         )
     }
 
@@ -91,18 +101,65 @@ internal fun VideoInfoCard(info: VideoInfo, vm: MainViewModel) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            info.coverUrl?.let { url ->
-                SubcomposeAsyncImage(
-                    model = url,
-                    contentDescription = stringResource(R.string.cover_click_preview),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showPreview = true },
-                    contentScale = ContentScale.Crop,
-                    loading = { ShimmerPlaceholder() }
-                )
+            if (info.mediaType == MediaType.IMAGE_GALLERY && info.imageUrls.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(info.imageUrls) { index, imageUrl ->
+                        Box(
+                            modifier = Modifier
+                                .height(180.dp)
+                                .width(135.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    previewUrl = imageUrl
+                                    previewSuffix = "${index + 1}"
+                                    previewIsCover = false
+                                }
+                        ) {
+                            SubcomposeAsyncImage(
+                                model = imageUrl,
+                                contentDescription = stringResource(R.string.image_click_preview),
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                                loading = { ShimmerPlaceholder() }
+                            )
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = "${index + 1}/${info.imageUrls.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                info.coverUrl?.let { url ->
+                    SubcomposeAsyncImage(
+                        model = url,
+                        contentDescription = stringResource(R.string.cover_click_preview),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                previewUrl = url
+                                previewSuffix = "cover"
+                                previewIsCover = true
+                            },
+                        contentScale = ContentScale.Crop,
+                        loading = { ShimmerPlaceholder() }
+                    )
+                }
             }
             Text(
                 text = info.title,
@@ -110,8 +167,13 @@ internal fun VideoInfoCard(info: VideoInfo, vm: MainViewModel) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            val metaText = if (info.mediaType == MediaType.IMAGE_GALLERY && info.imageUrls.isNotEmpty()) {
+                "${stringResource(R.string.image_count_format, info.imageUrls.size)} · ${stringResource(R.string.video_id_format, info.videoId)}"
+            } else {
+                stringResource(R.string.video_id_format, info.videoId)
+            }
             Text(
-                text = stringResource(R.string.video_id_format, info.videoId),
+                text = metaText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
             )
@@ -121,7 +183,13 @@ internal fun VideoInfoCard(info: VideoInfo, vm: MainViewModel) {
 }
 
 @Composable
-private fun CoverPreviewDialog(coverUrl: String, title: String, onDismiss: () -> Unit) {
+private fun ImagePreviewDialog(
+    imageUrl: String,
+    title: String,
+    fileSuffix: String,
+    isCover: Boolean,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -144,8 +212,8 @@ private fun CoverPreviewDialog(coverUrl: String, title: String, onDismiss: () ->
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 AsyncImage(
-                    model = coverUrl,
-                    contentDescription = stringResource(R.string.cover_preview),
+                    model = imageUrl,
+                    contentDescription = stringResource(if (isCover) R.string.cover_preview else R.string.image_preview),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -161,7 +229,7 @@ private fun CoverPreviewDialog(coverUrl: String, title: String, onDismiss: () ->
                         if (!saving) {
                             saving = true
                             scope.launch {
-                                saveCoverImage(context, coverUrl, title)
+                                saveSingleImage(context, imageUrl, title, fileSuffix, isCover)
                                 saving = false
                             }
                         }
@@ -178,7 +246,7 @@ private fun CoverPreviewDialog(coverUrl: String, title: String, onDismiss: () ->
                     } else {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.save_cover))
+                        Text(stringResource(if (isCover) R.string.save_cover else R.string.save_image))
                     }
                 }
             }
@@ -229,7 +297,13 @@ private fun ShimmerPlaceholder() {
     )
 }
 
-private suspend fun saveCoverImage(context: Context, url: String, title: String) {
+private suspend fun saveSingleImage(
+    context: Context,
+    url: String,
+    title: String,
+    suffix: String,
+    isCover: Boolean
+) {
     withContext(Dispatchers.IO) {
         try {
             val loader = context.imageLoader
@@ -239,19 +313,25 @@ private suspend fun saveCoverImage(context: Context, url: String, title: String)
             val result = loader.execute(request)
             if (result !is SuccessResult) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, context.getString(R.string.cover_fetch_failed), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(if (isCover) R.string.cover_fetch_failed else R.string.image_fetch_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 return@withContext
             }
 
             val bitmap = result.image.toBitmap()
             val safeTitle = title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(60)
-            val filename = "${safeTitle}_cover.jpg"
+            val filename = "${safeTitle}_${suffix}.jpg"
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, filename)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DouyinDL")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DouyinDL")
+                }
             }
 
             val uri = context.contentResolver.insert(
@@ -264,7 +344,11 @@ private suspend fun saveCoverImage(context: Context, url: String, title: String)
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, context.getString(R.string.cover_saved), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(if (isCover) R.string.cover_saved else R.string.image_saved),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } else {
                 withContext(Dispatchers.Main) {

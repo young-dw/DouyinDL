@@ -78,4 +78,16 @@
     <string name="error_unknown_host">无法连接服务器，请检查网络连接</string>
     <string name="error_ssl">安全连接失败，请检查网络环境</string>
     <string name="error_network_generic">网络错误，请检查网络连接后重试</string>
+
+    <!-- Image Gallery -->
+    <string name="download_images_with_count">下载全部图片 (%1$d张)</string>
+    <string name="downloading_images_progress">已下载 %1$d / %2$d 张</string>
+    <string name="open_images">查看图片</string>
+    <string name="image_count_format">共 %1$d 张图片</string>
+    <string name="image_click_preview">图片（点击预览）</string>
+    <string name="image_preview">图片预览</string>
+    <string name="save_image">保存此图</string>
+    <string name="image_saved">图片已保存到相册</string>
+    <string name="image_fetch_failed">获取图片失败</string>
+    <string name="notification_downloading_images_title">正在下载图片</string>
 </resources>

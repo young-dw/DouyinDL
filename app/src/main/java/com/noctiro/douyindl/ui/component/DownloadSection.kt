@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.noctiro.douyindl.MainViewModel
 import com.noctiro.douyindl.R
+import com.noctiro.douyindl.data.MediaType
 import com.noctiro.douyindl.download.DownloadState
 import com.noctiro.douyindl.util.formatEta
 import com.noctiro.douyindl.util.formatFileSize
@@ -49,6 +51,8 @@ import com.noctiro.douyindl.util.formatFileSize
 internal fun DownloadSection(vm: MainViewModel) {
     val context = LocalContext.current
     var showPermissionDialog by remember { mutableStateOf(false) }
+    val info = vm.videoInfo
+    val isImageGallery = info?.mediaType == MediaType.IMAGE_GALLERY
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -103,8 +107,17 @@ internal fun DownloadSection(vm: MainViewModel) {
                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        if (vm.totalBytes > 0) stringResource(R.string.download_video_with_size, formatFileSize(vm.totalBytes))
-                        else stringResource(R.string.download_video)
+                        when {
+                            isImageGallery -> stringResource(
+                                R.string.download_images_with_count,
+                                info?.imageUrls?.size ?: 0
+                            )
+                            vm.totalBytes > 0 -> stringResource(
+                                R.string.download_video_with_size,
+                                formatFileSize(vm.totalBytes)
+                            )
+                            else -> stringResource(R.string.download_video)
+                        }
                     )
                 }
             }
@@ -142,13 +155,22 @@ internal fun DownloadSection(vm: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val total = vm.downloadTotalBytes
-                    val sizeText = if (total > 0) {
-                        "${formatFileSize(vm.downloadedBytes)} / ${formatFileSize(total)}"
-                    } else {
-                        formatFileSize(vm.downloadedBytes)
+                    val sizeText = when {
+                        isImageGallery && vm.totalImageCount > 0 -> {
+                            stringResource(
+                                R.string.downloading_images_progress,
+                                vm.completedImageCount,
+                                vm.totalImageCount
+                            )
+                        }
+                        total > 0 -> "${formatFileSize(vm.downloadedBytes)} / ${formatFileSize(total)}"
+                        else -> formatFileSize(vm.downloadedBytes)
                     }
-                    Text(sizeText, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    Text(
+                        sizeText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
                     val speedAndEta = buildString {
                         if (vm.downloadSpeed > 0) append("${formatFileSize(vm.downloadSpeed)}/s")
                         if (vm.etaSeconds > 0) {
@@ -157,8 +179,11 @@ internal fun DownloadSection(vm: MainViewModel) {
                         }
                     }
                     if (speedAndEta.isNotEmpty()) {
-                        Text(speedAndEta, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                        Text(
+                            speedAndEta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
                     }
                 }
                 OutlinedButton(
@@ -179,7 +204,7 @@ internal fun DownloadSection(vm: MainViewModel) {
                     try {
                         val uri = vm.getDownloadedFileUri() ?: return@FilledTonalButton
                         val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "video/mp4")
+                            setDataAndType(uri, if (isImageGallery) "image/*" else "video/mp4")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(intent)
@@ -188,9 +213,13 @@ internal fun DownloadSection(vm: MainViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        if (isImageGallery) Icons.Default.Image else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.open_video))
+                    Text(stringResource(if (isImageGallery) R.string.open_images else R.string.open_video))
                 }
             }
         }

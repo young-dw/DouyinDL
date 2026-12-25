@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.noctiro.douyindl.data.MediaType
 import com.noctiro.douyindl.data.ResException
 import com.noctiro.douyindl.data.VideoInfo
 import com.noctiro.douyindl.data.VideoParserManager
@@ -54,6 +55,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val downloadSpeed: Long get() = downloader.downloadSpeed
     val downloadFailReason: String? get() = downloader.downloadFailReason
     val etaSeconds: Long get() = downloader.etaSeconds
+    val completedImageCount: Int get() = downloader.completedImageCount
+    val totalImageCount: Int get() = downloader.totalImageCount
 
     fun updateInput(text: String) {
         inputUrl = text
@@ -76,7 +79,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val info = parserManager.parse(inputUrl)
                 videoInfo = info
                 parseState = ParseState.Success
-                fetchFileSize(info)
+                if (info.mediaType == MediaType.VIDEO) {
+                    fetchFileSize(info)
+                }
             } catch (e: Exception) {
                 errorMessage = resolveErrorMessage(e)
                 parseState = ParseState.Error

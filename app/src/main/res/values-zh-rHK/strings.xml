@@ -78,4 +78,16 @@
     <string name="error_unknown_host">連唔到伺服器，請檢查網絡連線</string>
     <string name="error_ssl">安全連線失敗，請檢查網絡環境</string>
     <string name="error_network_generic">網絡錯誤，請檢查網絡連線後重試</string>
+
+    <!-- Image Gallery -->
+    <string name="download_images_with_count">下載全部圖片 (%1$d張)</string>
+    <string name="downloading_images_progress">已下載 %1$d / %2$d 張</string>
+    <string name="open_images">睇圖片</string>
+    <string name="image_count_format">共 %1$d 張圖片</string>
+    <string name="image_click_preview">圖片（撳嚟預覽）</string>
+    <string name="image_preview">圖片預覽</string>
+    <string name="save_image">儲存呢張圖</string>
+    <string name="image_saved">圖片已儲存到相簿</string>
+    <string name="image_fetch_failed">攞圖片失敗</string>
+    <string name="notification_downloading_images_title">正在下載圖片</string>
 </resources>

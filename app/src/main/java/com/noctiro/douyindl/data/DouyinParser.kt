@@ -1,13 +1,15 @@
 package com.noctiro.douyindl.data
 
 import com.noctiro.douyindl.R
+import com.noctiro.douyindl.util.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import com.noctiro.douyindl.util.HttpClient
 import okhttp3.Request
 
 class DouyinParser : VideoParser {
@@ -24,10 +26,99 @@ class DouyinParser : VideoParser {
         val ua = randomUserAgent()
 
         val finalUrl = resolveRedirects(url, ua)
+        val itemId = extractItemId(finalUrl)
+        val isNoteLike = finalUrl.contains("/note/") || finalUrl.contains("/slides/")
 
-        val videoId = finalUrl.split("?")[0].trimEnd('/').split("/").last()
-        val iesdUrl = "https://www.iesdouyin.com/share/video/$videoId"
+        val candidateUrls = if (isNoteLike) {
+            listOf(
+                "https://www.iesdouyin.com/share/note/$itemId",
+                "https://www.iesdouyin.com/share/video/$itemId"
+            )
+        } else {
+            listOf(
+                "https://www.iesdouyin.com/share/video/$itemId",
+                "https://www.iesdouyin.com/share/note/$itemId"
+            )
+        }
 
+        var data: JsonObject? = null
+        var lastException: Exception? = null
+        for (iesdUrl in candidateUrls) {
+            try {
+                data = fetchItemData(iesdUrl, ua)
+                if (data != null) break
+            } catch (e: Exception) {
+                lastException = e
+            }
+        }
+        val itemData = data ?: throw (lastException ?: ResException(R.string.error_item_list_empty))
+
+        val imageUrls = extractImageUrls(itemData)
+
+        val coverUrl = (itemData["video"] as? JsonObject)
+            ?.get("cover")?.let { it as? JsonObject }
+            ?.get("url_list")?.let { it as? JsonArray }
+            ?.firstOrNull()?.jsonPrimitive?.content
+            ?: imageUrls.firstOrNull()
+
+        val desc = itemData["desc"]?.jsonPrimitive?.content?.trim()?.ifEmpty { null }
+            ?: "douyin_$itemId"
+
+        val safeTitle = desc
+            .replace(Regex("""[\\/:*?"<>|#\n\r]"""), "_")
+            .replace(Regex("""\.{2,}"""), ".")
+            .trim(' ', '.')
+            .take(80)
+            .ifEmpty { "douyin_$itemId" }
+
+        if (imageUrls.isNotEmpty()) {
+            return@withContext VideoInfo(
+                url = imageUrls.first(),
+                title = safeTitle,
+                videoId = itemId,
+                coverUrl = coverUrl,
+                userAgent = ua,
+                source = name,
+                mediaType = MediaType.IMAGE_GALLERY,
+                imageUrls = imageUrls
+            )
+        }
+
+        val videoUrl = (itemData["video"] as? JsonObject)
+            ?.get("play_addr")?.let { it as? JsonObject }
+            ?.get("url_list")?.let { it as? JsonArray }
+            ?.firstOrNull()?.jsonPrimitive?.content
+            ?.replace("playwm", "play")
+            ?: throw ResException(R.string.error_get_video_url)
+
+        VideoInfo(
+            url = videoUrl,
+            title = safeTitle,
+            videoId = itemId,
+            coverUrl = coverUrl,
+            userAgent = ua,
+            source = name,
+            mediaType = MediaType.VIDEO,
+            imageUrls = emptyList()
+        )
+    }
+
+    private fun extractItemId(finalUrl: String): String {
+        val modalIdMatch = Regex("""[?&]modal_id=(\d+)""").find(finalUrl)
+        if (modalIdMatch != null) {
+            return modalIdMatch.groupValues[1]
+        }
+        val pathPart = finalUrl.split("?")[0].trimEnd('/')
+        val segments = pathPart.split("/")
+        val lastSegment = segments.lastOrNull().orEmpty()
+        if (lastSegment.all { it.isDigit() } && lastSegment.isNotEmpty()) {
+            return lastSegment
+        }
+        return segments.lastOrNull { it.all { ch -> ch.isDigit() } && it.isNotEmpty() }
+            ?: lastSegment
+    }
+
+    private fun fetchItemData(iesdUrl: String, ua: String): JsonObject {
         val pageRequest = Request.Builder()
             .url(iesdUrl)
             .header("User-Agent", ua)
@@ -49,46 +140,40 @@ class DouyinParser : VideoParser {
 
         val videoInfoRes = when {
             loaderData.containsKey(videoPageKey) ->
-                loaderData[videoPageKey]?.jsonObject?.get("videoInfoRes")?.jsonObject
+                (loaderData[videoPageKey] as? JsonObject)?.get("videoInfoRes") as? JsonObject
             loaderData.containsKey(notePageKey) ->
-                loaderData[notePageKey]?.jsonObject?.get("videoInfoRes")?.jsonObject
-            else -> throw ResException(R.string.error_parse_video_info)
+                (loaderData[notePageKey] as? JsonObject)?.get("videoInfoRes") as? JsonObject
+            else -> loaderData.values
+                .mapNotNull { it as? JsonObject }
+                .firstNotNullOfOrNull { it["videoInfoRes"] as? JsonObject }
+                ?: throw ResException(R.string.error_parse_video_info)
         } ?: throw ResException(R.string.error_video_info_empty)
 
-        val itemList = videoInfoRes["item_list"]?.jsonArray
+        val itemList = videoInfoRes["item_list"] as? JsonArray
             ?: throw ResException(R.string.error_item_list_empty)
         if (itemList.isEmpty()) throw ResException(R.string.error_item_list_empty)
-        val data = itemList[0].jsonObject
+        return itemList[0].jsonObject
+    }
 
-        val videoUrl = data["video"]?.jsonObject
-            ?.get("play_addr")?.jsonObject
-            ?.get("url_list")?.jsonArray
-            ?.get(0)?.jsonPrimitive?.content
-            ?.replace("playwm", "play")
-            ?: throw ResException(R.string.error_get_video_url)
+    private fun extractImageUrls(data: JsonObject): List<String> {
+        val imagesArray = data["images"] as? JsonArray ?: return emptyList()
+        if (imagesArray.isEmpty()) return emptyList()
 
-        val coverUrl = data["video"]?.jsonObject
-            ?.get("cover")?.jsonObject
-            ?.get("url_list")?.jsonArray
-            ?.firstOrNull()?.jsonPrimitive?.content
+        return imagesArray.mapNotNull { element ->
+            val imgObj = element as? JsonObject ?: return@mapNotNull null
+            val downloadList = (imgObj["download_url_list"] as? JsonArray)
+                ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val urlList = (imgObj["url_list"] as? JsonArray)
+                ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
 
-        val desc = data["desc"]?.jsonPrimitive?.content?.trim()?.ifEmpty { null }
-            ?: "douyin_$videoId"
-
-        val safeTitle = desc
-            .replace(Regex("""[\\/:*?"<>|#\n\r]"""), "_")
-            .replace(Regex("""\.{2,}"""), ".")
-            .trim(' ', '.')
-            .take(80)
-
-        VideoInfo(
-            url = videoUrl,
-            title = safeTitle,
-            videoId = videoId,
-            coverUrl = coverUrl,
-            userAgent = ua,
-            source = name
-        )
+            val candidates = if (downloadList.isNotEmpty()) downloadList else urlList
+            candidates.firstOrNull { !it.contains(".webp", ignoreCase = true) }
+                ?: candidates.firstOrNull()
+        }
     }
 
     private fun resolveRedirects(url: String, userAgent: String, maxHops: Int = 5): String {

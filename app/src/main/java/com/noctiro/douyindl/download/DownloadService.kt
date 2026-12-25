@@ -8,11 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import androidx.compose.runtime.mutableStateOf
 import android.os.IBinder
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.NotificationCompat
 import com.noctiro.douyindl.MainActivity
 import com.noctiro.douyindl.R
+import com.noctiro.douyindl.data.MediaType
 import com.noctiro.douyindl.data.VideoInfo
 import com.noctiro.douyindl.util.formatEta
 import com.noctiro.douyindl.util.formatFileSize
@@ -35,6 +36,8 @@ class DownloadService : Service() {
         private const val EXTRA_URL = "extra_url"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_USER_AGENT = "extra_user_agent"
+        private const val EXTRA_MEDIA_TYPE = "extra_media_type"
+        private const val EXTRA_IMAGE_URLS = "extra_image_urls"
 
         private const val ACTION_CANCEL = "com.noctiro.douyindl.ACTION_CANCEL_DOWNLOAD"
 
@@ -51,6 +54,8 @@ class DownloadService : Service() {
                 putExtra(EXTRA_URL, info.url)
                 putExtra(EXTRA_TITLE, info.title)
                 putExtra(EXTRA_USER_AGENT, info.userAgent)
+                putExtra(EXTRA_MEDIA_TYPE, info.mediaType.name)
+                putStringArrayListExtra(EXTRA_IMAGE_URLS, ArrayList(info.imageUrls))
             }
             context.startForegroundService(intent)
         }
@@ -74,9 +79,17 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
 
-        val url = intent?.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
-        val userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: ""
+        val url = intent?.getStringExtra(EXTRA_URL) ?: ""
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: ""
+        val userAgent = intent?.getStringExtra(EXTRA_USER_AGENT) ?: ""
+        val mediaTypeName = intent?.getStringExtra(EXTRA_MEDIA_TYPE)
+        val mediaType = runCatching {
+            if (mediaTypeName != null) MediaType.valueOf(mediaTypeName) else MediaType.VIDEO
+        }.getOrDefault(MediaType.VIDEO)
+        val imageUrls = intent?.getStringArrayListExtra(EXTRA_IMAGE_URLS)?.toList().orEmpty()
+
+        if (mediaType == MediaType.VIDEO && url.isBlank()) return START_NOT_STICKY
+        if (mediaType == MediaType.IMAGE_GALLERY && imageUrls.isEmpty()) return START_NOT_STICKY
 
         if (isRunning) {
             downloader?.cancel()
@@ -85,9 +98,17 @@ class DownloadService : Service() {
         serviceScope?.cancel()
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-        val info = VideoInfo(url = url, title = title, videoId = "", userAgent = userAgent)
+        val info = VideoInfo(
+            url = url,
+            title = title,
+            videoId = "",
+            userAgent = userAgent,
+            mediaType = mediaType,
+            imageUrls = imageUrls
+        )
 
-        val notification = buildProgressNotification(title, 0, "").build()
+        val isImages = mediaType == MediaType.IMAGE_GALLERY
+        val notification = buildProgressNotification(title, 0, "", "", isImages).build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -104,12 +125,18 @@ class DownloadService : Service() {
         currentDownloader = dl
 
         dl.progressListener = DownloadProgressListener { progress, downloaded, total, speed, eta ->
-            val speedText = "${formatFileSize(speed)}/s"
+            val speedText = if (speed > 0) "${formatFileSize(speed)}/s" else ""
             val etaText = if (eta > 0) formatEta(this, eta) else ""
-            val subText = if (etaText.isNotEmpty()) "$speedText · $etaText" else speedText
-            val sizeText = if (total > 0) "${formatFileSize(downloaded)} / ${formatFileSize(total)}" else formatFileSize(downloaded)
-            val notification = buildProgressNotification(title, (progress * 100).toInt(), subText, sizeText).build()
-            notificationManager.notify(NOTIFICATION_ID, notification)
+            val subText = listOf(speedText, etaText).filter { it.isNotEmpty() }.joinToString(" · ")
+            val sizeText = if (isImages) {
+                "${dl.completedImageCount}/${dl.totalImageCount}"
+            } else if (total > 0) {
+                "${formatFileSize(downloaded)} / ${formatFileSize(total)}"
+            } else {
+                formatFileSize(downloaded)
+            }
+            val updated = buildProgressNotification(title, (progress * 100).toInt(), subText, sizeText, isImages).build()
+            notificationManager.notify(NOTIFICATION_ID, updated)
         }
 
         dl.completeListener = DownloadCompleteListener { state, failReason ->
@@ -150,7 +177,13 @@ class DownloadService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
-    private fun buildProgressNotification(title: String, progress: Int, subText: String, sizeText: String = ""): NotificationCompat.Builder {
+    private fun buildProgressNotification(
+        title: String,
+        progress: Int,
+        subText: String,
+        sizeText: String = "",
+        isImages: Boolean = false
+    ): NotificationCompat.Builder {
         val contentIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).apply {
@@ -166,10 +199,14 @@ class DownloadService : Service() {
         )
 
         val contentText = if (sizeText.isNotEmpty()) "$title ($sizeText)" else title
+        val notifTitle = getString(
+            if (isImages) R.string.notification_downloading_images_title
+            else R.string.notification_downloading_title
+        )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(getString(R.string.notification_downloading_title))
+            .setContentTitle(notifTitle)
             .setContentText(contentText)
             .setSubText(subText)
             .setProgress(100, progress, progress == 0)
