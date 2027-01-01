@@ -29,7 +29,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val parserManager = VideoParserManager()
 
     val downloader: VideoDownloader
-        get() = DownloadService.currentDownloader ?: fallbackDownloader
+        get() {
+            val serviceDl = DownloadService.currentDownloader
+            val currentId = videoInfo?.videoId
+            return if (serviceDl != null && (currentId == null || DownloadService.currentVideoId == currentId)) {
+                serviceDl
+            } else {
+                fallbackDownloader
+            }
+        }
 
     private val fallbackDownloader = VideoDownloader(application)
 
@@ -72,6 +80,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         errorMessage = null
         videoInfo = null
         totalBytes = -1L
+        DownloadService.clearIfNotRunning()
         fallbackDownloader.reset()
 
         viewModelScope.launch {
@@ -106,6 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         videoInfo = null
         errorMessage = null
         totalBytes = -1L
+        DownloadService.clearIfNotRunning()
         fallbackDownloader.reset()
     }
 

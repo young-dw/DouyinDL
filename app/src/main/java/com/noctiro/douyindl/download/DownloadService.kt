@@ -38,6 +38,7 @@ class DownloadService : Service() {
         private const val EXTRA_USER_AGENT = "extra_user_agent"
         private const val EXTRA_MEDIA_TYPE = "extra_media_type"
         private const val EXTRA_IMAGE_URLS = "extra_image_urls"
+        private const val EXTRA_VIDEO_ID = "extra_video_id"
 
         private const val ACTION_CANCEL = "com.noctiro.douyindl.ACTION_CANCEL_DOWNLOAD"
 
@@ -45,6 +46,11 @@ class DownloadService : Service() {
         var currentDownloader: VideoDownloader?
             get() = _currentDownloader.value
             private set(value) { _currentDownloader.value = value }
+
+        private val _currentVideoId = mutableStateOf<String?>(null)
+        var currentVideoId: String?
+            get() = _currentVideoId.value
+            private set(value) { _currentVideoId.value = value }
 
         var isRunning = false
             private set
@@ -56,12 +62,21 @@ class DownloadService : Service() {
                 putExtra(EXTRA_USER_AGENT, info.userAgent)
                 putExtra(EXTRA_MEDIA_TYPE, info.mediaType.name)
                 putStringArrayListExtra(EXTRA_IMAGE_URLS, ArrayList(info.imageUrls))
+                putExtra(EXTRA_VIDEO_ID, info.videoId)
             }
             context.startForegroundService(intent)
         }
 
         fun cancel() {
             currentDownloader?.cancel()
+        }
+
+        fun clearIfNotRunning() {
+            if (!isRunning) {
+                currentDownloader?.reset()
+                currentDownloader = null
+                currentVideoId = null
+            }
         }
     }
 
@@ -87,6 +102,7 @@ class DownloadService : Service() {
             if (mediaTypeName != null) MediaType.valueOf(mediaTypeName) else MediaType.VIDEO
         }.getOrDefault(MediaType.VIDEO)
         val imageUrls = intent?.getStringArrayListExtra(EXTRA_IMAGE_URLS)?.toList().orEmpty()
+        val videoId = intent?.getStringExtra(EXTRA_VIDEO_ID) ?: ""
 
         if (mediaType == MediaType.VIDEO && url.isBlank()) return START_NOT_STICKY
         if (mediaType == MediaType.IMAGE_GALLERY && imageUrls.isEmpty()) return START_NOT_STICKY
@@ -101,7 +117,7 @@ class DownloadService : Service() {
         val info = VideoInfo(
             url = url,
             title = title,
-            videoId = "",
+            videoId = videoId,
             userAgent = userAgent,
             mediaType = mediaType,
             imageUrls = imageUrls
@@ -122,6 +138,7 @@ class DownloadService : Service() {
 
         val dl = VideoDownloader(applicationContext)
         downloader = dl
+        currentVideoId = videoId
         currentDownloader = dl
 
         dl.progressListener = DownloadProgressListener { progress, downloaded, total, speed, eta ->
